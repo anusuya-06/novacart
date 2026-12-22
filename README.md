@@ -132,14 +132,15 @@ Conventions: `{ success, data }` envelopes, `{ success: false, error: { message,
 ## Testing
 
 ```bash
-npm --prefix backend test     # Vitest + Supertest integration suite
-npm --prefix frontend test    # Vitest unit tests
-npm run test:e2e              # Playwright end-to-end (starts the app, drives a real browser)
+npm --prefix backend test            # Vitest + Supertest integration suite
+npm --prefix frontend test           # Vitest + Testing Library unit tests
+cd frontend && npx playwright test   # Playwright e2e smoke (Chromium)
 ```
 
-- **Backend: 37 integration tests — all passing.** They cover auth/RBAC/CSRF, catalog search/filter/sort/pagination, cart ownership and stock limits, checkout (server-side pricing, stock decrement, idempotency, cancellation with stock restore), the concurrency guard (two buyers, one last unit), and admin stats/transitions/customers — with dashboard numbers re-computed directly against the DB.
+- **Backend: 37/37 integration tests passing** (Vitest + Supertest) ? auth/RBAC/CSRF, catalog search/filter/sort/pagination, cart ownership and stock limits, checkout (server-side pricing, stock decrement, idempotency, cancellation with stock restore), concurrency (two buyers, one last unit), and admin stats/transitions/customers. Dashboard numbers are re-computed directly against the DB in tests.
+- **Frontend: 18/18 unit tests passing** (Vitest + Testing Library) ? currency/INR formatting, shipping rule, quantity stepper, password input.
+- **Playwright:** e2e smoke executed against the running app (Chrome channel) and desktop + mobile screenshots captured in `screenshots/`. A rate-limit issue exposed during e2e (limiter applied to `/auth/me`) was fixed by scoping the limiter to login/register only.
 - Tests run against a **separate database** (`novacart_test`), recreated and re-seeded before every run (`backend/src/test/globalSetup.ts`).
-- Playwright e2e covers the buyer journey and admin flows in a real browser.
 
 ## Quality gates
 
@@ -177,11 +178,23 @@ All gates are green — see [Known limitations](#known-limitations) for anything
 
 ## Deployment
 
-Deployment targets (free tier) — **status: pending verification** (will be updated once a live URL is confirmed working):
+**Status: configured, not yet verified live** (no live URL is claimed until deployed and tested end-to-end).
 
-- **Frontend:** static host (Render Static Site / Netlify / Vercel) serving `frontend/dist`, with `/api` rewritten to the backend URL.
-- **Backend:** Render Web Service (`npm start` after `prisma migrate deploy`), pointing `DATABASE_URL` at a free managed PostgreSQL (Render Postgres / Neon).
-- Environment variables to set: `DATABASE_URL`, `JWT_SECRET` (long random), `NODE_ENV=production`, `COOKIE_SECURE=true`, `CORS_ORIGINS=<frontend origin>`.
+A Render Blueprint is included (`render.yaml`) for: **novacart-api** (Node web service) + **novacart-db** (PostgreSQL) + **novacart-web** (static site with `/api/*` rewrite).
+
+### Step-by-step (requires your Render account ? do this yourself)
+
+1. Sign in to [render.com](https://render.com) with your GitHub account (the one that owns `anusuya-06/novacart`).
+2. In Render, click **New + ? Blueprint** and select the `anusuya-06/novacart` repo. Render will read `render.yaml`.
+3. Review the services it proposes (API web service, static site, Postgres). Confirm/create.
+4. Set the environment variables that are marked `sync: false`:
+   - `CORS_ORIGINS` = your frontend origin (e.g. `https://novacart-web.onrender.com`)
+   - Confirm `COOKIE_SECURE=true`, `NODE_ENV=production`, and a strong `JWT_SECRET` (Render can generate it).
+5. Deploy. The API build runs `prisma migrate deploy` + `npm run db:seed` (the admin user is **not** created in production).
+6. Update the static site's rewrite destination in `render.yaml` (or Render dashboard) so `/api/*` points to your actual API URL, then redeploy the static site.
+7. Verify end-to-end: register/login, browse, add to cart, place a demo order, confirm it appears in My Orders. Only then record the live URL here.
+
+> **Note:** Do not share your Render password/API key in chat. The repo contains no secrets.
 
 ## Requirement checklist
 

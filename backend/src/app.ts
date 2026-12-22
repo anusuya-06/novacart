@@ -52,7 +52,10 @@ export function createApp(): express.Express {
     res.json({ success: true, data: { status: "ok", uptime: Math.round(process.uptime()) } });
   });
 
-  app.use("/api/auth", authLimiter, authRoutes);
+  // Apply strict rate limit only to credential endpoints (not /me/logout/profile bootstrap).
+  app.use("/api/auth/login", authLimiter);
+  app.use("/api/auth/register", authLimiter);
+  app.use("/api/auth", authRoutes);
   app.use("/api/products", productRoutes);
   app.use("/api/categories", categoryRoutes);
   app.use("/api/cart", cartRoutes);
