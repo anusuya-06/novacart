@@ -1,0 +1,190 @@
+// NovaCart data model — 10 models: User, Category, Product, ProductImage,
+// Cart, CartItem, Order, OrderItem, ShippingAddress, OrderStatusHistory.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum OrderStatus {
+  PLACED
+  CONFIRMED
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  COD
+  DEMO
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+}
+
+model User {
+  id           Int       @id @default(autoincrement())
+  name         String
+  email        String    @unique
+  phone        String?
+  passwordHash String
+  role         Role      @default(USER)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  cart         Cart?
+  orders       Order[]
+
+  @@map("users")
+}
+
+model Category {
+  id        Int       @id @default(autoincrement())
+  name      String    @unique
+  slug      String    @unique
+  imageUrl  String?
+  isActive  Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  products  Product[]
+
+  @@map("categories")
+}
+
+model Product {
+  id            Int             @id @default(autoincrement())
+  name          String
+  slug          String          @unique
+  description   String
+  price         Decimal         @db.Decimal(10, 2)
+  stock         Int             @default(0)
+  sku           String          @unique
+  featured      Boolean         @default(false)
+  isActive      Boolean         @default(true)
+  specifications Json?
+  categoryId    Int
+  category      Category        @relation(fields: [categoryId], references: [id])
+  images        ProductImage[]
+  cartItems     CartItem[]
+  orderItems    OrderItem[]
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  @@index([categoryId])
+  @@index([isActive, createdAt])
+  @@map("products")
+}
+
+model ProductImage {
+  id        Int      @id @default(autoincrement())
+  url       String
+  alt       String   @default("")
+  position  Int      @default(0)
+  productId Int
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId])
+  @@map("product_images")
+}
+
+model Cart {
+  id        Int        @id @default(autoincrement())
+  userId    Int        @unique
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items     CartItem[]
+  updatedAt DateTime   @updatedAt
+  createdAt DateTime   @default(now())
+
+  @@map("carts")
+}
+
+model CartItem {
+  id        Int      @id @default(autoincrement())
+  cartId    Int
+  cart      Cart     @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  productId Int
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  quantity  Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([cartId, productId])
+  @@index([cartId])
+  @@map("cart_items")
+}
+
+model Order {
+  id               Int                 @id @default(autoincrement())
+  reference        String              @unique
+  userId           Int
+  user             User                @relation(fields: [userId], references: [id])
+  status           OrderStatus         @default(PLACED)
+  paymentMethod    PaymentMethod
+  paymentStatus    PaymentStatus       @default(PENDING)
+  idempotencyKey   String?             @unique
+  subtotal         Decimal             @db.Decimal(10, 2)
+  shipping         Decimal             @db.Decimal(10, 2)
+  total            Decimal             @db.Decimal(10, 2)
+  note             String?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  items            OrderItem[]
+  shippingAddress  ShippingAddress?
+  statusHistory    OrderStatusHistory[]
+
+  @@index([userId, createdAt])
+  @@index([status])
+  @@map("orders")
+}
+
+model OrderItem {
+  id        Int      @id @default(autoincrement())
+  orderId   Int
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId Int
+  product   Product  @relation(fields: [productId], references: [id])
+  name      String // snapshot at purchase time
+  price     Decimal  @db.Decimal(10, 2) // snapshot at purchase time
+  quantity  Int
+  imageUrl  String? // snapshot at purchase time
+
+  @@index([orderId])
+  @@map("order_items")
+}
+
+model ShippingAddress {
+  id         Int     @id @default(autoincrement())
+  orderId    Int     @unique
+  order      Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  fullName   String
+  phone      String
+  line1      String
+  line2      String?
+  city       String
+  state      String
+  postalCode String
+
+  @@map("shipping_addresses")
+}
+
+model OrderStatusHistory {
+  id        Int         @id @default(autoincrement())
+  orderId   Int
+  order     Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  status    OrderStatus
+  note      String?
+  createdAt DateTime    @default(now())
+
+  @@index([orderId])
+  @@map("order_status_history")
+}
