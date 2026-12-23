@@ -67,6 +67,8 @@ novacart/
 - **MySQL ≥ 8.0** (or Docker) — either `docker compose up -d` (MySQL 8.4 on host port **3307**) or your own MySQL server.
 - **Node.js ≥ 20** and npm ≥ 10 (frontend only).
 
+> **Windows Command Prompt users:** lines starting with `#` in the blocks below are comments — do not paste them into `cmd.exe`. Run everything from the repo root (e.g. `cd /d "D:\path\to\novacart"`, where `package.json` lives), and open a **new** terminal window after installing PHP so `php` is on your `PATH` (`where php` should print a path).
+
 ```bash
 # 1. Clone and install the frontend tooling
 git clone <repo-url> novacart && cd novacart
