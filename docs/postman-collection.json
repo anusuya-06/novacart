@@ -1,11 +1,11 @@
 {
   "info": {
     "name": "NovaCart API",
-    "description": "Complete REST API collection for NovaCart (Thiranex Task 3). Set variables: base_url (default http://localhost:4000/api), token (returned by login/register — paste it for Bearer requests). Cookie auth works too if you run requests through the Postman cookie jar after a login.",
+    "description": "Complete REST API collection for NovaCart (Thiranex Task 3). Set variables: base_url (default http://127.0.0.1:4000/api), token (returned by login/register — paste it for Bearer requests). Cookie auth works too if you run requests through the Postman cookie jar after a login.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "base_url", "value": "http://localhost:4000/api" },
+    { "key": "base_url", "value": "http://127.0.0.1:4000/api" },
     { "key": "token", "value": "" },
     { "key": "product_id", "value": "1" },
     { "key": "order_id", "value": "1" }

@@ -1,7 +1,7 @@
 # NovaCart REST API — Endpoint Reference
 
-Base URL (development): `http://localhost:4000/api`
-All request/response bodies are JSON. The frontend calls the API same-origin through the Vite proxy (`/api → http://localhost:4000`).
+Base URL (development): `http://127.0.0.1:4000/api`
+All request/response bodies are JSON. The frontend calls the API same-origin through the Vite proxy (`/api → http://127.0.0.1:4000`). The API is a plain PHP 8.3 front controller (`backend/public/index.php`) over PDO MySQL; every route below is implemented there.
 
 ## Conventions
 
@@ -64,7 +64,7 @@ All request/response bodies are JSON. The frontend calls the API same-origin thr
 
 | Method | Path | Auth | Body | Response |
 |---|---|---|---|---|
-| GET | `/cart` | user + CSRF-exempt | — | `{ cart: Cart }` (items, itemCount, subtotal, shipping, total) |
+| GET | `/cart` | user (safe method, no CSRF header needed) | — | `{ cart: Cart }` (items, itemCount, subtotal, shipping, total) |
 | POST | `/cart/items` | user + CSRF | `{ productId, quantity? = 1 }` | `{ cart }` `201` |
 | PATCH | `/cart/items/:id` | user + CSRF | `{ quantity }` (1–99) | `{ cart }` |
 | DELETE | `/cart/items/:id` | user + CSRF | — | `204` |
@@ -91,7 +91,7 @@ Checkout (single DB transaction): validates cart non-empty → checks availabili
 | GET | `/admin/orders/:id` | — | full order + `customer` |
 | PATCH | `/admin/orders/:id/status` | `{ status, note? }` | `{ order }` + history. Allowed: PLACED→CONFIRMED/CANCELLED, CONFIRMED→PROCESSING/CANCELLED, PROCESSING→SHIPPED/CANCELLED, SHIPPED→DELIVERED/CANCELLED; DELIVERED & CANCELLED are terminal (`409` on any other jump); cancel restores stock; DELIVERED marks COD as PAID |
 | GET | `/admin/users` | `?page&limit&search?` | paginated users + `orderCount` + `totalSpent` |
-| GET | `/admin/users/:id` | — | `{ user, orders: OrderSummary[], stats: { orderCount, totalSpent } }` |
+| GET | `/admin/users/:id` | — | `{ user, orders: OrderSummary[], stats: { orderCount, totalSpent } }` — `stats.totalSpent` excludes `CANCELLED` orders; the list's `totalSpent` sums all orders |
 | GET | `/admin/products` | `?page&limit&search?&category?&includeArchived?` | paginated admin product list (archived included on request) |
 
 ## Health

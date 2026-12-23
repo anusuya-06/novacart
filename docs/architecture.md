@@ -10,26 +10,29 @@ flowchart LR
         UI --> SVC
     end
 
-    subgraph API["Node.js API (Express 5 + TS)"]
-        R["Route modules<br/>auth · products · categories · cart · orders · admin"]
-        M["Middleware<br/>zod validation · JWT auth · RBAC · CSRF · rate limit · helmet · CORS"]
-        H["Centralized error handler<br/>{ success: false, error }"]
-        R --> M --> H
+    subgraph API["PHP 8.3 API (plain PHP, no framework)"]
+        FC["public/index.php<br/>front controller: security headers · CORS · rate limits · route guards · router"]
+        C["Controllers<br/>Auth · Product · Category · Cart · Order · Admin"]
+        H["Centralized error handling<br/>{ success: false, error }"]
+        FC --> C
+        FC --> H
     end
 
-    subgraph DB["PostgreSQL 17"]
-        P["Prisma ORM<br/>schema.prisma · migrations · seed"]
-        T[(10 tables<br/>users · categories · products · product_images<br/>carts · cart_items · orders · order_items<br/>shipping_addresses · order_status_history)]
-        P --> T
+    subgraph DB["MySQL 8+"]
+        PDO["PDO (prepared statements)<br/>transactions · conditional stock updates"]
+        T[(10 domain tables<br/>users · categories · products · product_images<br/>carts · cart_items · orders · order_items<br/>shipping_addresses · order_status_history<br/>+ rate_limits)]
+        PDO --> T
     end
 
-    SVC -- "fetch /api/* (same-origin via Vite proxy in dev)" --> R
-    H -- "Prisma Client (transactions)" --> P
+    SVC -- "fetch /api/* (same-origin via Vite proxy in dev)" --> FC
+    C -- "Database (PDO)" --> PDO
 ```
 
-**Request lifecycle:** route → (rate limit → CORS/helmet → body/cookie parse) → zod validation → `authenticate` (JWT cookie or bearer) → `requireCsrf` / `requireAdmin` → handler (Prisma) → serializer → `{ success: true, data }`. Any failure funnels to the single error middleware which returns `{ success: false, error }` with the right status code.
+**Runtime:** the API is plain PHP 8.3 served by PHP's built-in web server during development (`php -S 127.0.0.1:4000 -t public public/router.php`) and in the Docker image (with multiple workers). On Apache, `public/.htaccess` rewrites every non-file request to `public/index.php`; the same code runs unchanged behind nginx + php-fpm. There is no Composer dependency: a small autoloader in `src/bootstrap.php` loads the classes in `src/`.
 
-## 2. Entity–relationship diagram (10 models)
+**Request lifecycle:** `public/index.php` → security headers + restricted CORS (OPTIONS → 204) → global rate limit (MySQL `rate_limits`) → stricter auth rate limit on `/api/auth/login|register` → path-prefix guards (`/api/admin` = authenticate → requireAdmin → requireCsrf; `/api/cart`, `/api/orders` = authenticate → requireCsrf) → regex router → controller (validation with field-level `details[]`, PDO queries/transactions, serializer) → `{ success: true, data }`. Any failure (`ApiException`, duplicate-key `PDOException`, or unexpected `Throwable`) funnels into the central `catch` in `index.php`, which returns `{ success: false, error }` with the right status code.
+
+## 2. Entity–relationship diagram (10 domain models)
 
 ```mermaid
 erDiagram
@@ -49,56 +52,56 @@ erDiagram
         string name
         string email UK
         string phone
-        string passwordHash
+        string password_hash "bcrypt"
         enum role "USER | ADMIN"
-        datetime createdAt
+        datetime created_at
     }
     Category {
         int id PK
         string name UK
         string slug UK
-        string imageUrl
-        bool isActive
+        string image_url
+        bool is_active
     }
     Product {
         int id PK
         string name
         string slug UK
         string description
-        decimal price "Decimal(10,2)"
+        decimal price "DECIMAL(10,2)"
         int stock
         string sku UK
         bool featured
-        bool isActive
+        bool is_active
         json specifications
-        int categoryId FK
+        int category_id FK
     }
     ProductImage {
         int id PK
         string url
         string alt
         int position
-        int productId FK
+        int product_id FK
     }
     Cart {
         int id PK
-        int userId FK "unique"
-        datetime updatedAt
+        int user_id FK "unique"
+        datetime updated_at
     }
     CartItem {
         int id PK
-        int cartId FK
-        int productId FK
+        int cart_id FK
+        int product_id FK
         int quantity
     }
     Order {
         int id PK
         string reference UK "NC-yymmdd-XXXXXX"
-        int userId FK
+        int user_id FK
         enum status "PLACED→CONFIRMED→PROCESSING→SHIPPED→DELIVERED | CANCELLED"
-        enum paymentMethod "COD | DEMO"
-        enum paymentStatus "PENDING | PAID"
-        string idempotencyKey UK
+        enum payment_method "COD | DEMO"
+        enum payment_status "PENDING | PAID"
+        string idempotency_key UK
         decimal subtotal
         decimal shipping
         decimal total
@@ -106,59 +109,62 @@ erDiagram
     }
     OrderItem {
         int id PK
-        int orderId FK
-        int productId FK
+        int order_id FK
+        int product_id FK
         string name "snapshot"
         decimal price "snapshot"
         int quantity
-        string imageUrl "snapshot"
+        string image_url "snapshot"
     }
     ShippingAddress {
         int id PK
-        int orderId FK "unique"
-        string fullName
+        int order_id FK "unique"
+        string full_name
         string phone
         string line1
         string line2
         string city
         string state
-        string postalCode
+        string postal_code
     }
     OrderStatusHistory {
         int id PK
-        int orderId FK
+        int order_id FK
         enum status
         string note
-        datetime createdAt
+        datetime created_at
     }
 ```
 
+The schema lives in `backend/database/schema.sql` (InnoDB, `utf8mb4_unicode_ci`, UTC `DATETIME`s, foreign keys with CASCADE, CHECK constraints, unique keys and indexes). One infrastructure table, `rate_limits (rl_key PK, hits, reset_at)`, stores fixed-window counters shared across PHP workers.
+
 **Design notes**
 
-- **Money** is `Decimal(10,2)` end-to-end; totals are always computed on the server from DB prices.
+- **Money** is `DECIMAL(10,2)` in MySQL; PHP converts to integer paise for arithmetic (`Util::paise`) and the API returns rupee numbers. Totals are always computed on the server from DB prices.
 - **OrderItem snapshots** (name/price/image) keep history correct even if the product is later edited or archived.
 - **Cart items are unique per (cart, product)** — adding the same product accumulates quantity instead of duplicating rows.
 - **OrderStatusHistory** is append-only and powers both the customer timeline and the admin audit view.
-- **Archive, don't delete:** products are deactivated (`isActive=false`) so historical orders keep their foreign keys.
+- **Archive, don't delete:** products are deactivated (`is_active=false`) so historical orders keep their foreign keys. Categories with only archived products are soft-deleted; unused ones are hard-deleted.
+- **Idempotent seed:** `backend/database/seed.php` upserts 7 categories, 35 products, the demo customer, a dev-only admin (`APP_ENV != production`), 4 sample orders and a demo cart.
 
 ## 3. Checkout workflow (single transaction)
 
 ```mermaid
 sequenceDiagram
     participant C as Customer (React)
-    participant A as Express API
-    participant D as PostgreSQL (tx)
+    participant A as PHP API (OrderController)
+    participant D as MySQL (InnoDB tx)
 
     C->>C: idempotencyKey = crypto.randomUUID()
     C->>A: POST /api/orders {idempotencyKey, paymentMethod, address}
-    A->>A: replay check: existing order for key? → 200 same order
+    A->>A: replay check: existing order for key? → 200 same order (409 if another user's key)
     A->>D: BEGIN
-    D-->>A: cart + items + products
+    D-->>A: cart + items + products (FOR UPDATE)
     A->>A: item active? stock ≥ qty? compute subtotal from DB prices
     A->>A: shipping = subtotal ≥ 999 ? 0 : 79
     loop each cart item
         A->>D: UPDATE products SET stock = stock - qty WHERE id = ? AND stock >= qty
-        D-->>A: count = 0 ? → ROLLBACK 409 "Insufficient stock"
+        D-->>A: rowCount = 0 ? → ROLLBACK 409 "Only N left in stock…"
     end
     A->>D: INSERT order (reference NC-…, snapshots, address, history PLACED)
     A->>D: DELETE cart items
@@ -167,13 +173,13 @@ sequenceDiagram
     C->>C: toast + navigate /account/orders/:id?placed=1
 ```
 
-The conditional `UPDATE … WHERE stock >= qty` is the race-safety core: two concurrent checkouts for the last unit serialize, and the loser's `count = 0` aborts the whole transaction — **stock can never go negative**.
+The conditional `UPDATE … WHERE stock >= qty` is the race-safety core: two concurrent checkouts for the last unit serialize on the row lock, and the loser's affected-row count of 0 aborts the whole transaction — **stock can never go negative**.
 
 ## 4. Auth & authorization flow
 
 ```mermaid
 flowchart TD
-    A["POST /auth/login"] --> B["bcrypt.compare + JWT sign (7d)"]
+    A["POST /api/auth/login"] --> B["password_verify (bcrypt) + JWT sign HS256 (7d)"]
     B --> C["Set-Cookie: novacart_token (httpOnly, SameSite=Lax, Secure in prod)"]
     C --> D["Subsequent requests carry the cookie automatically"]
     D --> E{authenticate}
@@ -187,7 +193,44 @@ flowchart TD
     G -- "USER on own routes" --> H
 ```
 
-## 5. Frontend structure
+Tokens are signed with HMAC-SHA256 using `JWT_SECRET` and verified with `hash_equals`; passwords use `password_hash(..., PASSWORD_BCRYPT)`. Cookie-authenticated mutations on `/api/auth/profile`, `/api/cart`, `/api/orders` and `/api/admin` require `X-Requested-With: XMLHttpRequest`; Bearer-token requests (Postman/tests) are exempt. Rate-limit buckets are separate (`global:<ip>` and `auth:<ip>`), so only login/register consume the strict 10-per-15-minutes auth budget.
+
+## 5. Backend layout
+
+```
+backend/
+├── public/
+│   ├── index.php        Front controller (headers, CORS, rate limits, guards, routes, errors)
+│   ├── router.php       Router for PHP's built-in server (static files or index.php)
+│   └── .htaccess        Apache rewrite to index.php (preserves Authorization header)
+├── src/
+│   ├── bootstrap.php    Error settings, UTC, autoloader, .env loading
+│   ├── Config.php       Env parsing (APP_ENV, DB_*, JWT_SECRET, CORS, rate limits)
+│   ├── Database.php     PDO MySQL helpers (fetchOne/fetchAll/fetchValue/execute/transaction)
+│   ├── Request.php      Method, path, JSON body, headers, client IP
+│   ├── Response.php     { success, data } / { success: false, error } envelopes + cookies
+│   ├── ApiException.php HTTP error with optional field details
+│   ├── Auth.php         JWT sign/verify (HS256), cookie, bearer, requireAdmin, requireCsrf
+│   ├── RateLimiter.php  Fixed-window limiter in MySQL (429 + RateLimit-* headers)
+│   ├── Validator.php    Field validation collecting details[{path,message}]
+│   ├── Util.php         Money in paise, slugify, ISO dates, pagination, LIKE escaping
+│   ├── Serialize.php    DB rows → API DTOs (user, category, product, cart, order…)
+│   ├── Router.php       Regex router with :params
+│   └── Controllers/     Auth, Product, Category, Cart, Order, Admin
+├── database/
+│   ├── schema.sql       MySQL DDL (10 domain tables + rate_limits)
+│   ├── migrate.php      Creates DB if permitted + applies schema; --fresh drops tables
+│   ├── seed.php         Idempotent seed (categories, 35 products, users, orders, cart)
+│   └── seed-products.json
+├── tests/
+│   ├── run.php          Runner: resets novacart_test, boots real HTTP server, runs suite
+│   ├── harness.php      curl-based client with cookie jar, assertions, fixtures
+│   └── cases/           auth, products, cart, orders, admin
+├── Dockerfile           php:8.3-cli-alpine + pdo_mysql; migrate + seed + serve
+└── .env.example
+```
+
+## 6. Frontend structure
 
 ```
 frontend/src/
@@ -203,4 +246,4 @@ frontend/src/
 └── utils/         formatINR, shipping rule, status maps
 ```
 
-Guests get a `localStorage` cart that merges into the server cart on login; authenticated users always use the DB cart.
+Guests get a `localStorage` cart that merges into the server cart on login; authenticated users always use the DB cart. The frontend was kept unchanged from the Express version — the PHP API reproduces the exact same `/api` contract.

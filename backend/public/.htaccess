@@ -1,0 +1,23 @@
+# NovaCart API — Apache configuration (shared hosting / cPanel / httpd)
+# Every request that is not an existing file is routed to the front controller.
+
+Options -Indexes
+DirectoryIndex index.php
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # Preserve the Authorization header for Bearer-token requests (CGI/FastCGI).
+  RewriteCond %{HTTP:Authorization} .
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+  # Route everything that is not a real file/directory to index.php.
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule ^ index.php [QSA,L]
+</IfModule>
+
+# Never expose dotfiles (e.g. .env, .htaccess) if the document root is widened.
+<FilesMatch "^\.">
+  Require all denied
+</FilesMatch>

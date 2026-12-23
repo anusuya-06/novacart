@@ -1,7 +1,8 @@
 # NovaCart API Contract (v1)
 
-Single source of truth for backend and frontend. Base URL (dev): `http://localhost:4000/api`
+Single source of truth for backend and frontend. Base URL (dev): `http://127.0.0.1:4000/api`
 Frontend dev uses the Vite proxy: all requests go to `/api/...` (same-origin, cookies work naturally).
+Implementation: plain PHP 8.3 front controller (`backend/public/index.php`) over PDO MySQL (`backend/src/`, `backend/database/schema.sql`).
 
 ## Conventions
 
@@ -132,17 +133,24 @@ Checkout rules (server-side transaction): cart non-empty (400); every item stock
 | GET | `/admin/orders` | `?page&limit&status?&search?` (search: reference, customer name/email) | paginated orders with `customer: { id, name, email }` + itemCount |
 | PATCH | `/admin/orders/:id/status` | `{ status, note? }` | `{ order }` with full history. Transitions: PLACED→CONFIRMED/CANCELLED, CONFIRMED→PROCESSING/CANCELLED, PROCESSING→SHIPPED/CANCELLED, SHIPPED→DELIVERED/CANCELLED; terminal: DELIVERED, CANCELLED (409). Cancel restores stock. |
 | GET | `/admin/users` | `?page&limit&search?` | paginated `{ id, name, email, phone, createdAt, orderCount, totalSpent }` |
-| GET | `/admin/users/:id` | — | `{ user, orders: OrderSummary[] }` |
+| GET | `/admin/users/:id` | — | `{ user, orders: OrderSummary[], stats: { orderCount, totalSpent } }` (`stats.totalSpent` excludes CANCELLED; list `totalSpent` sums all orders) |
 | GET | `/admin/products` | `?page&limit&search?&category?&includeArchived?` | paginated admin product list (includes archived) |
 
 Non-admin → **403** on every `/admin/*` route (regardless of how the URL is entered).
 
-## Validation (zod, backend)
+## Health
+
+| Method | Path | Response `data` |
+|---|---|---|
+| GET | `/health` | `{ status: "ok", uptime }` |
+
+## Validation (backend, PHP)
 
 - `email`: valid format, lowercase-normalized. `password`: min 8 chars. `name`: 2–80 chars.
 - `phone`: optional, 10 digits (Indian format). Address fields: required strings, `postalCode` 6 digits.
 - `price`: ≥ 0, ≤ 2 decimals. `stock`: integer ≥ 0. `quantity`: integer ≥ 1.
-- All validation failures → 400 with `details[]` (path + message).
+- All validation failures → 400 with `details[]` (path + message). Uniqueness / state conflicts → 409.
+- Implemented by `backend/src/Validator.php` and per-controller checks; the PHP backend is the source of truth and is exercised by `backend/tests/run.php`.
 
 ## Frontend routes (React Router)
 

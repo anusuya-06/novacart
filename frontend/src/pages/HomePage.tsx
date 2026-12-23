@@ -47,7 +47,7 @@ function Hero() {
           </h1>
           <p className="mt-4 text-base text-muted sm:text-lg">
             Carefully picked gadgets and accessories, honest prices, and free shipping on orders
-            over ?{FREE_SHIPPING_THRESHOLD}.
+            over ₹{FREE_SHIPPING_THRESHOLD}.
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <Link to="/products" className={buttonStyles('primary', 'md')}>
